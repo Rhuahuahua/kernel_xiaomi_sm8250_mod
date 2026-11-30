@@ -215,27 +215,17 @@ build_target() {
         echo "[*] Injecting MIUI specific configurations..."
         scripts/config --file "${OUT_DIR}/.config" \
             --set-str STATIC_USERMODEHELPER_PATH /system/bin/micd \
-            -e PERF_CRITICAL_RT_TASK \
-            -e SF_BINDER \
             -e OVERLAY_FS \
-            -e MIGT \
-            -e MIGT_ENERGY_MODEL \
-            -e MIHW \
             -e PACKAGE_RUNTIME_INFO \
             -e BINDER_OPT \
             -e KPERFEVENTS \
-            -e MILLET \
-            -e PERF_HUMANTASK \
             -d LTO_CLANG \
             -e LTO_NONE \
             -e XIAOMI_MIUI \
             -d MI_MEMORY_SYSFS \
             -e TASK_DELAY_ACCT \
-            -e MIUI_ZRAM_MEMORY_TRACKING \
-            -e PERF_HELPER \
             -e BOOTUP_RECLAIM \
             -e MI_RECLAIM \
-            -e RTMM \
             -d REKERNEL \
             -d REKERNEL_NETWORK
     fi
