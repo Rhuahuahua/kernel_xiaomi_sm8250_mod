@@ -40,8 +40,10 @@ static ssize_t disp_param_store(struct device *dev,
 
 	return count;
 }
-static struct device_attribute dev_attr_disp_param =
-	__ATTR(disp_param, 0666, NULL, disp_param_store);
+static struct device_attribute dev_attr_disp_param = {
+	.attr = { .name = "disp_param", .mode = 0666 },
+	.store = disp_param_store,
+};
 #define BL_NODE_NAME_SIZE 32
 #define HDR10_PLUS_VSIF_TYPE_CODE      0x81
 
