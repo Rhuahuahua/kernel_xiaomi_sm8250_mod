@@ -24,15 +24,23 @@
 #include "dsi_panel_mi.h"
 #include "clone_cooling_device.h"
 #include "mi_disp_lhbm.h"
-/* disp_param sysfs export for HBM / DC dimming */
+/* disp_param misc device for HBM / DC dimming */
+#include <linux/miscdevice.h>
+
 static struct drm_connector *sde_conn_disp_param;
 
-static ssize_t disp_param_store(struct device *dev,
-		struct device_attribute *attr, const char *buf, size_t count)
+static ssize_t disp_param_write(struct file *f, const char __user *buf,
+				size_t count, loff_t *ppos)
 {
+	char kbuf[32];
 	unsigned int op = 0;
 
-	if (kstrtouint(buf, 0, &op))
+	if (count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, buf, count))
+		return -EFAULT;
+	kbuf[count] = 0;
+	if (kstrtouint(kbuf, 0, &op))
 		return -EINVAL;
 
 	if (sde_conn_disp_param)
@@ -40,10 +48,25 @@ static ssize_t disp_param_store(struct device *dev,
 
 	return count;
 }
-static struct device_attribute dev_attr_disp_param = {
-	.attr = { .name = "disp_param", .mode = 0666 },
-	.store = disp_param_store,
+
+static const struct file_operations disp_param_fops = {
+	.owner = THIS_MODULE,
+	.write = disp_param_write,
+	.llseek = noop_llseek,
 };
+
+static struct miscdevice disp_param_misc = {
+	.minor = MISC_DYNAMIC_MINOR,
+	.name = "disp_param",
+	.fops = &disp_param_fops,
+	.mode = 0666,
+};
+
+static int __init disp_param_init(void)
+{
+	return misc_register(&disp_param_misc);
+}
+late_initcall(disp_param_init);
 #define BL_NODE_NAME_SIZE 32
 #define HDR10_PLUS_VSIF_TYPE_CODE      0x81
 
@@ -3258,8 +3281,6 @@ struct drm_connector *sde_connector_init(struct drm_device *dev,
 	INIT_DELAYED_WORK(&c_conn->status_work,
 			sde_connector_check_status_work);
 	sde_conn_disp_param = &c_conn->base;
-	if (device_create_file(dev->dev, &dev_attr_disp_param))
-		SDE_ERROR("failed to create disp_param sysfs node\n");
 	sde_connector_register_esd_irq(c_conn);
 
 	return &c_conn->base;
