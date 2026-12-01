@@ -32,6 +32,7 @@
 #include <linux/fs.h>
 #include <linux/uaccess.h>
 #include <linux/slab.h>
+#include <linux/delay.h>
 
 /* Xiaomi DISPPARAM_MODE values (techpack/display/msm/dsi/dsi_mi_feature.h) */
 #define DISPPARAM_DIMMING_OFF	0x00000E00
@@ -77,7 +78,8 @@ static int capture_panel(void)
 	msleep(1500);
 
 	unregister_kprobe(&kp);
-	pr_info("disp_param: kprobe removed, panel=%px\n", g_panel);
+	pr_info("disp_param: kprobe removed, panel=0x%lx\n",
+		(unsigned long)g_panel);
 
 	return g_panel ? 0 : -ENODEV;
 }
@@ -106,8 +108,8 @@ static ssize_t disp_param_write(struct file *f, const char __user *buf,
 			pr_err("disp_param: dsi_panel_set_disp_param not found\n");
 			return -ENOENT;
 		}
-		pr_info("disp_param: dsi_panel_set_disp_param at %px\n",
-			p_set_disp_param);
+		pr_info("disp_param: set_disp_param at 0x%lx\n",
+			(unsigned long)p_set_disp_param);
 	}
 
 	if (!g_panel) {
@@ -116,8 +118,8 @@ static ssize_t disp_param_write(struct file *f, const char __user *buf,
 			return ret;
 	}
 
-	pr_info("disp_param: calling set_disp_param(panel=%px, op=0x%x)\n",
-		g_panel, op);
+	pr_info("disp_param: calling set_disp_param(panel=0x%lx, op=0x%x)\n",
+		(unsigned long)g_panel, op);
 	ret = p_set_disp_param(g_panel, op);
 	pr_info("disp_param: set_disp_param returned %d\n", ret);
 
@@ -127,7 +129,6 @@ static ssize_t disp_param_write(struct file *f, const char __user *buf,
 static const struct file_operations disp_param_fops = {
 	.owner = THIS_MODULE,
 	.write = disp_param_write,
-	.llseek = noop_llseek,
 };
 
 static struct miscdevice disp_param_misc = {
@@ -147,8 +148,8 @@ static int __init disp_param_init(void)
 		pr_err("disp_param: dsi_panel_set_disp_param not found, abort\n");
 		return -ENOENT;
 	}
-	pr_info("disp_param: dsi_panel_set_disp_param at %px\n",
-		p_set_disp_param);
+	pr_info("disp_param: set_disp_param at 0x%lx\n",
+		(unsigned long)p_set_disp_param);
 
 	ret = misc_register(&disp_param_misc);
 	if (ret) {
