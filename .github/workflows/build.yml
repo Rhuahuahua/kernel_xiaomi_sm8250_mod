@@ -92,14 +92,16 @@ jobs:
 
     - name: Build disp_param module
       run: |
-            make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" O=out_aosp M=dispmod/dispmod KCFLAGS="-enable-trivial-auto-var-init-zero-knowing-it-will-be-dropped-until-C++20" modules
-            ls -la dispmod/dispmod/*.ko
+        make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" O=out_aosp M=dispmod/dispmod KCFLAGS="-enable-trivial-auto-var-init-zero-knowing-it-will-be-dropped-until-C++20" modules
+        ls -la out_aosp/dispmod/dispmod/*.ko 2>/dev/null || ls -la dispmod/dispmod/*.ko
 
     - name: Upload disp_param module
       uses: actions/upload-artifact@v7
       with:
         name: disp_param_mod
-        path: dispmod/dispmod/*.ko
+        path: |
+          out_aosp/dispmod/dispmod/*.ko
+          dispmod/dispmod/*.ko
     - name: Upload Flashable ZIP
       uses: actions/upload-artifact@v7
       with:
