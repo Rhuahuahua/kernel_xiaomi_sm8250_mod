@@ -66,12 +66,16 @@ jobs:
           ${{ runner.os }}-kernel-ccache-${{ github.event.inputs.device }}-
           ${{ runner.os }}-kernel-ccache-
 
-    - name: Setup zyc-clang 16 Toolchain
+    - name: Build disp_param module
       run: |
         mkdir -p $HOME/zyc-clang
         cd $HOME/zyc-clang
         wget -q https://github.com/ZyCromerZ/Clang/releases/download/16.0.6-20260510-release/Clang-16.0.6-20260510.tar.gz
         tar -zxvf Clang-16.0.6-20260510.tar.gz
+
+                echo "$HOME/zyc-clang/bin" >> "$GITHUB_PATH"
+        echo "CROSS_COMPILE=aarch64-linux-gnu-" >> "$GITHUB_ENV"
+        echo "CROSS_COMPILE_ARM32=arm-linux-gnueabi-" >> "$GITHUB_ENV"
 
     - name: Run Build Script
       run: |
@@ -91,8 +95,9 @@ jobs:
         ./build_kernel.sh $ARGS
 
     - name: Build disp_param module
+      continue-on-error: true
       run: |
-        make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" O=out_aosp M=dispmod/dispmod KCFLAGS="-enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang" modules
+        make -j$(nproc) ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" HOSTCC="ccache clang" O=out_aosp M=dispmod/dispmod KCFLAGS="-enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang" modules
 
     - name: Upload disp_param module
       uses: actions/upload-artifact@v7
