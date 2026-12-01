@@ -97,6 +97,8 @@ jobs:
     - name: Build disp_param module
       continue-on-error: true
       run: |
+        git checkout -- . 2>/dev/null || true
+        rm -f out_aosp/include/generated/utsrelease.h out_aosp/include/config/kernel.release
         make -j$(nproc) ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" HOSTCC="ccache clang" LOCALVERSION="-Ikun-KirinNova" O=out_aosp M=dispmod/dispmod modules
     - name: Upload disp_param module
       uses: actions/upload-artifact@v7
