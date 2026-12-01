@@ -86,14 +86,14 @@ jobs:
         if [ "${{ github.event.inputs.target_os }}" != "both" ]; then
           ARGS="$ARGS ${{ github.event.inputs.target_os }}"
         fi
-        
+
         echo "Executing command: ./build_kernel.sh $ARGS"
         ./build_kernel.sh $ARGS
 
     - name: Build disp_param module
       run: |
-        make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" O=out_aosp M=dispmod/dispmod modules
-        ls -la dispmod/dispmod/*.ko
+            make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" O=out_aosp M=dispmod/dispmod KCFLAGS="-enable-trivial-auto-var-init-zero-knowing-it-will-be-dropped-until-C++20" modules
+            ls -la dispmod/dispmod/*.ko
 
     - name: Upload disp_param module
       uses: actions/upload-artifact@v7
