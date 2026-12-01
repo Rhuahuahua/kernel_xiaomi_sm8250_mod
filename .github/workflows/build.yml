@@ -97,7 +97,7 @@ jobs:
     - name: Build disp_param module
       continue-on-error: true
       run: |
-        make -j$(nproc) ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" HOSTCC="ccache clang" LOCALVERSION="-Ikun-KirinNova" O=out_aosp M=dispmod/dispmod KCFLAGS="-enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang" modules
+        make -j$(nproc) ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" HOSTCC="ccache clang" LOCALVERSION="-Ikun-KirinNova" O=out_aosp M=dispmod/dispmod modules
     - name: Upload disp_param module
       uses: actions/upload-artifact@v7
       with:
