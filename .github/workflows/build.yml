@@ -92,8 +92,7 @@ jobs:
 
     - name: Build disp_param module
       run: |
-        make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" O=out_aosp M=dispmod/dispmod KCFLAGS="-ftrivial-auto-var-init=none" modules
-        ls -la out_aosp/dispmod/dispmod/*.ko 2>/dev/null || ls -la dispmod/dispmod/*.ko
+        make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" O=out_aosp M=dispmod/dispmod KCFLAGS="-enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang" modules
 
     - name: Upload disp_param module
       uses: actions/upload-artifact@v7
