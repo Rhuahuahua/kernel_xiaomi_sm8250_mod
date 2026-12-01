@@ -1,60 +1,88 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * disp_param_mod - expose sde_connector_hbm_ctl() to userspace
- *                  for HBM (sunlight mode) and DC dimming testing.
+ * disp_param_mod - expose Xiaomi's dsi_panel_set_disp_param() to userspace
+ *
+ * Targets: Redmi K40 (alioth), kernel 4.19.325-Ikun-KirinNova
+ *
+ * How it works:
+ *   1. A kprobe on dsi_panel_set_backlight() captures the struct dsi_panel *
+ *      (first argument) the first time the backlight is updated.  This avoids
+ *      hardcoding any struct offsets that could change between builds.
+ *   2. /dev/disp_param accepts a decimal op_code and forwards it to
+ *      dsi_panel_set_disp_param(panel, op), which handles every DISPPARAM_*
+ *      case internally (HBM, dimming, DC, ...).
+ *
+ * Usage:
+ *   echo 65536  > /dev/disp_param    # DISPPARAM_HBM_ON      (sunlight mode)
+ *   echo 3840   > /dev/disp_param    # DISPPARAM_DIMMING     (DC-like dimming)
+ *   echo 3584   > /dev/disp_param    # DISPPARAM_DIMMING_OFF
+ *   echo 262144 > /dev/disp_param    # DISPPARAM_DC_ON
+ *   echo 327680 > /dev/disp_param    # DISPPARAM_DC_OFF
+ *
+ * Watch dmesg for "disp_param:" lines and for the driver's own
+ * "hbm on" / "dimming on" messages.
  */
+
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/kallsyms.h>
-#include <linux/list.h>
+#include <linux/kprobes.h>
 #include <linux/miscdevice.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
-#include <drm/drm_device.h>
-#include <drm/drm_connector.h>
+#include <linux/slab.h>
 
-#define DISPPARAM_HBM_ON    0x10000
-#define DISPPARAM_HBM_FOD_ON 0x20000
-#define DISPPARAM_DC_ON     0x40000
-#define DISPPARAM_DC_OFF    0x50000
+/* Xiaomi DISPPARAM_MODE values (techpack/display/msm/dsi/dsi_mi_feature.h) */
+#define DISPPARAM_DIMMING_OFF	0x00000E00
+#define DISPPARAM_DIMMING	0x00000F00
+#define DISPPARAM_HBM_ON	0x00010000
+#define DISPPARAM_HBM_OFF	0x00010001
+#define DISPPARAM_HBM_FOD_ON	0x00020000
+#define DISPPARAM_HBM_FOD_OFF	0x00020001
+#define DISPPARAM_HBM_FOD2NORM	0x00030000
+#define DISPPARAM_DC_ON		0x00040000
+#define DISPPARAM_DC_OFF	0x00050000
 
-typedef int (*hbm_ctl_fn)(struct drm_connector *connector, uint32_t op_code);
+typedef int (*dsi_panel_set_disp_param_t)(void *panel, u32 param);
 
-static hbm_ctl_fn p_hbm_ctl;
-static struct drm_connector *g_conn;
+static dsi_panel_set_disp_param_t p_set_disp_param;
+static void *g_panel;
+static struct kprobe kp;
 
-static struct drm_connector *find_connector(void)
+/* ---- kprobe: capture the struct dsi_panel pointer ---- */
+static int kp_pre_handler(struct kprobe *p, struct pt_regs *regs)
 {
-	struct drm_device *dev;
-	struct list_head *dev_list;
-	struct drm_connector *conn;
+	if (!g_panel && regs)
+		g_panel = (void *)regs->regs[0];
 
-	dev_list = (struct list_head *)kallsyms_lookup_name("drm_dev_list");
-	if (!dev_list) {
-		pr_err("disp_param: drm_dev_list not found\n");
-		return NULL;
-	}
-	if (list_empty(dev_list)) {
-		pr_err("disp_param: drm_dev_list empty\n");
-		return NULL;
-	}
-
-	list_for_each_entry(dev, dev_list, primary_list) {
-		if (!dev || list_empty(&dev->connector_list))
-			continue;
-		list_for_each_entry(conn, &dev->connector_list, head) {
-			if (conn) {
-				pr_info("disp_param: connector found id=%d\n",
-					conn->base.id);
-				return conn;
-			}
-		}
-	}
-	pr_err("disp_param: no connector\n");
-	return NULL;
+	return 0;
 }
 
+static int capture_panel(void)
+{
+	int ret;
+
+	kp.symbol_name = "dsi_panel_set_backlight";
+	kp.pre_handler = kp_pre_handler;
+
+	ret = register_kprobe(&kp);
+	if (ret) {
+		pr_err("disp_param: register_kprobe failed: %d\n", ret);
+		return ret;
+	}
+	pr_info("disp_param: kprobe armed on %s\n", kp.symbol_name);
+
+	/* give the display driver a moment to update the backlight */
+	msleep(1500);
+
+	unregister_kprobe(&kp);
+	pr_info("disp_param: kprobe removed, panel=%px\n", g_panel);
+
+	return g_panel ? 0 : -ENODEV;
+}
+
+/* ---- /dev/disp_param ---- */
 static ssize_t disp_param_write(struct file *f, const char __user *buf,
 				size_t count, loff_t *ppos)
 {
@@ -67,26 +95,32 @@ static ssize_t disp_param_write(struct file *f, const char __user *buf,
 	if (copy_from_user(kbuf, buf, count))
 		return -EFAULT;
 	kbuf[count] = 0;
+
 	if (kstrtouint(kbuf, 0, &op))
 		return -EINVAL;
 
-	if (!p_hbm_ctl) {
-		p_hbm_ctl = (hbm_ctl_fn)kallsyms_lookup_name(
-						"sde_connector_hbm_ctl");
-		if (!p_hbm_ctl) {
-			pr_err("disp_param: symbol not found\n");
+	if (!p_set_disp_param) {
+		p_set_disp_param = (dsi_panel_set_disp_param_t)
+			kallsyms_lookup_name("dsi_panel_set_disp_param");
+		if (!p_set_disp_param) {
+			pr_err("disp_param: dsi_panel_set_disp_param not found\n");
 			return -ENOENT;
 		}
-		pr_info("disp_param: fn at %pS\n", p_hbm_ctl);
+		pr_info("disp_param: dsi_panel_set_disp_param at %px\n",
+			p_set_disp_param);
 	}
-	if (!g_conn)
-		g_conn = find_connector();
-	if (!g_conn)
-		return -ENODEV;
 
-	pr_info("disp_param: calling op=0x%x\n", op);
-	ret = p_hbm_ctl(g_conn, op);
-	pr_info("disp_param: ret=%d\n", ret);
+	if (!g_panel) {
+		ret = capture_panel();
+		if (ret)
+			return ret;
+	}
+
+	pr_info("disp_param: calling set_disp_param(panel=%px, op=0x%x)\n",
+		g_panel, op);
+	ret = p_set_disp_param(g_panel, op);
+	pr_info("disp_param: set_disp_param returned %d\n", ret);
+
 	return count;
 }
 
@@ -105,11 +139,24 @@ static struct miscdevice disp_param_misc = {
 
 static int __init disp_param_init(void)
 {
-	int ret = misc_register(&disp_param_misc);
-	if (ret)
+	int ret;
+
+	p_set_disp_param = (dsi_panel_set_disp_param_t)
+		kallsyms_lookup_name("dsi_panel_set_disp_param");
+	if (!p_set_disp_param) {
+		pr_err("disp_param: dsi_panel_set_disp_param not found, abort\n");
+		return -ENOENT;
+	}
+	pr_info("disp_param: dsi_panel_set_disp_param at %px\n",
+		p_set_disp_param);
+
+	ret = misc_register(&disp_param_misc);
+	if (ret) {
 		pr_err("disp_param: misc_register failed %d\n", ret);
-	else
-		pr_info("disp_param: /dev/disp_param registered\n");
+		return ret;
+	}
+
+	pr_info("disp_param: /dev/disp_param registered\n");
 	return 0;
 }
 
@@ -121,5 +168,6 @@ static void __exit disp_param_exit(void)
 
 module_init(disp_param_init);
 module_exit(disp_param_exit);
+
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Xiaomi sde_connector_hbm_ctl userspace bridge");
+MODULE_DESCRIPTION("Redmi K40 dsi_panel_set_disp_param userspace bridge");
