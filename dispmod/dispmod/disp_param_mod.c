@@ -5,10 +5,12 @@
  * Targets: Redmi K40 (alioth), kernel 4.19.325-Ikun-KirinNova
  *
  * How it works:
- *   1. A kprobe on dsi_panel_set_backlight() captures the struct dsi_panel *
+ *   1. Symbol addresses are resolved with kprobes (kallsyms_lookup_name is
+ *      not exported to modules in this kernel).
+ *   2. A kprobe on dsi_panel_set_backlight() captures the struct dsi_panel *
  *      (first argument) the first time the backlight is updated.  This avoids
  *      hardcoding any struct offsets that could change between builds.
- *   2. /dev/disp_param accepts a decimal op_code and forwards it to
+ *   3. /dev/disp_param accepts a decimal op_code and forwards it to
  *      dsi_panel_set_disp_param(panel, op), which handles every DISPPARAM_*
  *      case internally (HBM, dimming, DC, ...).
  *
@@ -26,7 +28,7 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
-#include <linux/kallsyms.h>
+#include <linux/string.h>
 #include <linux/kprobes.h>
 #include <linux/miscdevice.h>
 #include <linux/fs.h>
@@ -49,7 +51,32 @@ typedef int (*dsi_panel_set_disp_param_t)(void *panel, u32 param);
 
 static dsi_panel_set_disp_param_t p_set_disp_param;
 static void *g_panel;
-static struct kprobe kp;
+static struct kprobe kp_capture;
+
+/*
+ * Resolve a kernel symbol address via a throwaway kprobe.
+ * kallsyms_lookup_name() is not exported to modules in this kernel,
+ * but register_kprobe() resolves the name and fills in kp.addr.
+ */
+static unsigned long resolve_symbol(const char *name)
+{
+	struct kprobe kp;
+	unsigned long addr;
+	int ret;
+
+	memset(&kp, 0, sizeof(kp));
+	kp.symbol_name = name;
+
+	ret = register_kprobe(&kp);
+	if (ret) {
+		pr_err("disp_param: cannot resolve %s (%d)\n", name, ret);
+		return 0;
+	}
+
+	addr = (unsigned long)kp.addr;
+	unregister_kprobe(&kp);
+	return addr;
+}
 
 /* ---- kprobe: capture the struct dsi_panel pointer ---- */
 static int kp_pre_handler(struct kprobe *p, struct pt_regs *regs)
@@ -64,20 +91,20 @@ static int capture_panel(void)
 {
 	int ret;
 
-	kp.symbol_name = "dsi_panel_set_backlight";
-	kp.pre_handler = kp_pre_handler;
+	kp_capture.symbol_name = "dsi_panel_set_backlight";
+	kp_capture.pre_handler = kp_pre_handler;
 
-	ret = register_kprobe(&kp);
+	ret = register_kprobe(&kp_capture);
 	if (ret) {
 		pr_err("disp_param: register_kprobe failed: %d\n", ret);
 		return ret;
 	}
-	pr_info("disp_param: kprobe armed on %s\n", kp.symbol_name);
+	pr_info("disp_param: kprobe armed on %s\n", kp_capture.symbol_name);
 
 	/* give the display driver a moment to update the backlight */
 	msleep(1500);
 
-	unregister_kprobe(&kp);
+	unregister_kprobe(&kp_capture);
 	pr_info("disp_param: kprobe removed, panel=0x%lx\n",
 		(unsigned long)g_panel);
 
@@ -102,14 +129,15 @@ static ssize_t disp_param_write(struct file *f, const char __user *buf,
 		return -EINVAL;
 
 	if (!p_set_disp_param) {
-		p_set_disp_param = (dsi_panel_set_disp_param_t)
-			kallsyms_lookup_name("dsi_panel_set_disp_param");
-		if (!p_set_disp_param) {
+		unsigned long addr;
+
+		addr = resolve_symbol("dsi_panel_set_disp_param");
+		if (!addr) {
 			pr_err("disp_param: dsi_panel_set_disp_param not found\n");
 			return -ENOENT;
 		}
-		pr_info("disp_param: set_disp_param at 0x%lx\n",
-			(unsigned long)p_set_disp_param);
+		p_set_disp_param = (dsi_panel_set_disp_param_t)addr;
+		pr_info("disp_param: set_disp_param at 0x%lx\n", addr);
 	}
 
 	if (!g_panel) {
@@ -140,16 +168,16 @@ static struct miscdevice disp_param_misc = {
 
 static int __init disp_param_init(void)
 {
+	unsigned long addr;
 	int ret;
 
-	p_set_disp_param = (dsi_panel_set_disp_param_t)
-		kallsyms_lookup_name("dsi_panel_set_disp_param");
-	if (!p_set_disp_param) {
+	addr = resolve_symbol("dsi_panel_set_disp_param");
+	if (!addr) {
 		pr_err("disp_param: dsi_panel_set_disp_param not found, abort\n");
 		return -ENOENT;
 	}
-	pr_info("disp_param: set_disp_param at 0x%lx\n",
-		(unsigned long)p_set_disp_param);
+	p_set_disp_param = (dsi_panel_set_disp_param_t)addr;
+	pr_info("disp_param: set_disp_param at 0x%lx\n", addr);
 
 	ret = misc_register(&disp_param_misc);
 	if (ret) {
